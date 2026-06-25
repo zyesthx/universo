@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Universo para ti - Órbitas Vivas</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+
+        body, html {
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #020105;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+
+        #canvas-container {
+            width: 100%;
+            height: 100%;
+            position: absolute;
+            top: 0;
+            left: 0;
+            z-index: 1;
+        }
+
+        .ui-overlay {
+            position: absolute;
+            bottom: 40px;
+            width: 100%;
+            text-align: center;
+            z-index: 10;
+            pointer-events: none;
+        }
+
+        .ui-text {
+            color: rgba(255, 64, 128, 0.9);
+            font-size: 13px;
+            letter-spacing: 5px;
+            text-transform: uppercase;
+            font-weight: 300;
+            text-shadow: 0 0 12px rgba(255, 0, 85, 0.85);
+            animation: pulse 2.5s ease-in-out infinite;
+        }
+
+        @keyframes pulse {
+            0%, 100% { opacity: 0.4; transform: scale(0.97); }
+            50% { opacity: 1; transform: scale(1); }
+        }
+    </style>
+</head>
+<body>
+
+    <div id="canvas-container"></div>
+
+    <div class="ui-overlay">
+        <p class="ui-text">✧ desliza para sentir el universo ✧</p>
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+
+    <script>
+        let scene, camera, renderer, controls;
+        let planet, ringParticles1, ringParticles2;
+        let ringGroup1, ringGroup2; // Grupos globales para mover los anillos por completo
+        let starField1, starField2, starField3; 
+        let starTexture; 
+        const floatingObjects = [];
+        
+        const container = document.getElementById('canvas-container');
+
+        const phrases = [
+            "TE AMO", "Paz y amor", "Eres luz", "Pasión eterna", 
+            "Mi vida", "Eterna", "Mi todo", "Estrella", "Destino", 
+            "Tesoro", "Mi cielo", "Alma mía", "Mi universo", "Siempre juntos"
+        ];
+        
+        const emojis = ["❤️", "✨", "🌸", "💎", "🌹"];
+
+        function init() {
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x020105);
+            scene.fog = new THREE.FogExp2(0x020105, 0.006);
+
+            camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.position.set(0, 10, 35);
+
+            renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            container.appendChild(renderer.domElement);
+
+            controls = new THREE.OrbitControls(camera, renderer.domElement);
+            controls.enableDamping = true;
+            controls.dampingFactor = 0.05;
+            controls.minDistance = 10;   
+            controls.maxDistance = 65;  
+
+            // Textura circular difuminada de alta calidad
+            const textureCanvas = document.createElement('canvas');
+            textureCanvas.width = 16; textureCanvas.height = 16;
+            const ctx = textureCanvas.getContext('2d');
+            const grad = ctx.createRadialGradient(8,8,0, 8,8,8);
+            grad.addColorStop(0, 'rgba(255,255,255,1)');
+            grad.addColorStop(1, 'rgba(255,255,255,0)');
+            ctx.fillStyle = grad;
+            ctx.fillRect(0,0,16,16);
+            starTexture = new THREE.CanvasTexture(textureCanvas);
+
+            // Iluminación ambiental y dirigida
+            const ambientLight = new THREE.AmbientLight(0x4a1535, 4);
+            scene.add(ambientLight);
+
+            const pointLight1 = new THREE.PointLight(0xff0055, 9, 80);
+            pointLight1.position.set(15, 12, 15);
+            scene.add(pointLight1);
+
+            const pointLight2 = new THREE.PointLight(0xff00aa, 5, 65);
+            pointLight2.position.set(-15, -12, -15);
+            scene.add(pointLight2);
+
+            create3DStarLayers(); 
+            createCustomPlanetWithMovingRings();
+            createFloatingCloud();
+
+            window.addEventListener('resize', onWindowResize, false);
+            animate();
+        }
+
+        function createTextTexture(text, isEmoji = false) {
+            const canvas = document.createElement('canvas');
+            const ctx = canvas.getContext('2d');
+            
+            canvas.width = isEmoji ? 256 : 512;
+            canvas.height = 256;
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            if (isEmoji) {
+                ctx.font = '140px serif';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(text, 128, 128);
+            } else {
+                ctx.font = 'Bold 58px sans-serif';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                
+                ctx.shadowColor = 'rgba(255, 0, 85, 1)';
+                ctx.shadowBlur = 20;
+                ctx.fillStyle = '#ffffff';
+                ctx.fillText(text, 256, 128);
+            }
+
+            return new THREE.CanvasTexture(canvas);
+        }
+
+        // --- PLANETA Y ANILLOS DINÁMICOS CON MOVIMIENTO FÍSICO REAL ---
+        function createCustomPlanetWithMovingRings() {
+            // Planeta Esférico Reflectivo Cristalino
+            const planetGeo = new THREE.SphereGeometry(3.8, 64, 64);
+            const planetMat = new THREE.MeshStandardMaterial({
+                color: 0x36051a,       
+                emissive: 0x1a020d,    
+                roughness: 0.08,       
+                metalness: 0.75
+            });
+            planet = new THREE.Mesh(planetGeo, planetMat);
+            scene.add(planet);
+
+            // Creador de partículas segmentadas por bloques
+            function buildSegmentedRing(innerRadius, outerRadius, count, color) {
+                const geo = new THREE.BufferGeometry();
+                const positions = new Float32Array(count * 3);
+
+                for (let i = 0; i < count; i++) {
+                    const segment = Math.floor(Math.random() * 3);
+                    const baseAngle = segment * (Math.PI * 2 / 3);
+                    const theta = baseAngle + (Math.random() * 1.3); // Bloques con huecos oscuros para notar la velocidad
+
+                    const r = innerRadius + Math.random() * (outerRadius - innerRadius);
+                    positions[i * 3] = Math.cos(theta) * r;     
+                    positions[i * 3 + 1] = (Math.random() - 0.5) * 0.06; 
+                    positions[i * 3 + 2] = Math.sin(theta) * r;     
+                }
+
+                geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+
+                const mat = new THREE.PointsMaterial({
+                    color: color,
+                    size: 0.24,
+                    map: starTexture,
+                    transparent: true,
+                    opacity: 0.95,
+                    blending: THREE.AdditiveBlending,
+                    depthWrite: false
+                });
+
+                return new THREE.Points(geo, mat);
+            }
+
+            const leaderMat1 = new THREE.SpriteMaterial({ map: starTexture, color: 0xff0055, transparent: true, blending: THREE.AdditiveBlending });
+            const leaderMat2 = new THREE.SpriteMaterial({ map: starTexture, color: 0xff1a66, transparent: true, blending: THREE.AdditiveBlending });
+
+            // ANILLO 1 (Grupo Dinámico)
+            ringGroup1 = new THREE.Group();
+            ringParticles1 = buildSegmentedRing(5.2, 5.7, 1300, 0xff0055);
+            ringGroup1.add(ringParticles1);
+            
+            // Faros guías para trackear el 360
+            const core1A = new THREE.Sprite(leaderMat1); core1A.position.set(5.45, 0, 0); core1A.scale.set(0.9, 0.9, 1);
+            const core1B = new THREE.Sprite(leaderMat1); core1B.position.set(-5.45, 0, 0); core1B.scale.set(0.9, 0.9, 1);
+            ringParticles1.add(core1A, core1B);
+
+            ringGroup1.rotation.x = Math.PI / 2.4; 
+            scene.add(ringGroup1);
+
+            // ANILLO 2 (Grupo Dinámico)
+            ringGroup2 = new THREE.Group();
+            ringParticles2 = buildSegmentedRing(6.1, 6.5, 1100, 0xff1a66);
+            ringGroup2.add(ringParticles2);
+            
+            // Faros guías externos
+            const core2A = new THREE.Sprite(leaderMat2); core2A.position.set(0, 0, 6.3); core2A.scale.set(0.9, 0.9, 1);
+            const core2B = new THREE.Sprite(leaderMat2); core2B.position.set(0, 0, -6.3); core2B.scale.set(0.9, 0.9, 1);
+            ringParticles2.add(core2A, core2B);
+
+            ringGroup2.rotation.x = Math.PI / 2.15; 
+            scene.add(ringGroup2);
+        }
+
+        // --- FONDO ULTRA DENSO EN 3 CAPAS PARALLAX ---
+        function create3DStarLayers() {
+            function buildLayer(count, minRad, maxRad, size, colorMode) {
+                const geo = new THREE.BufferGeometry();
+                const pos = new Float32Array(count * 3);
+                const cols = new Float32Array(count * 3);
+
+                for (let i = 0; i < count * 3; i += 3) {
+                    const radius = minRad + Math.random() * (maxRad - minRad);
+                    const u = Math.random(); const v = Math.random();
+                    const theta = u * 2.0 * Math.PI; const phi = Math.acos(2.0 * v - 1.0);
+
+                    pos[i] = radius * Math.sin(phi) * Math.cos(theta);
+                    pos[i+1] = radius * Math.sin(phi) * Math.sin(theta);
+                    pos[i+2] = radius * Math.cos(phi);
+
+                    const rand = Math.random();
+                    if (colorMode === 'mix' && rand > 0.5) {
+                        cols[i] = 1.0; cols[i+1] = 0.1; cols[i+2] = 0.4; 
+                    } else {
+                        cols[i] = 0.9; cols[i+1] = 0.9; cols[i+2] = 1.0; 
+                    }
+                }
+                geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+                geo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+
+                return new THREE.Points(geo, new THREE.PointsMaterial({
+                    size: size, map: starTexture, vertexColors: true,
+                    transparent: true, blending: THREE.AdditiveBlending, depthWrite: false
+                }));
+            }
+
+            starField1 = buildLayer(2000, 45, 75, 0.75, 'mix');  
+            starField2 = buildLayer(4500, 75, 110, 0.48, 'white'); 
+            starField3 = buildLayer(4500, 110, 160, 0.28, 'mix'); 
+
+            scene.add(starField1);
+            scene.add(starField2);
+            scene.add(starField3);
+        }
+
+        function createFloatingCloud() {
+            const totalElements = 130; 
+
+            for (let i = 0; i < totalElements; i++) {
+                let texture, scaleX, scaleY;
+
+                // Letras masivas de alto impacto
+                if (Math.random() > 0.35) {
+                    const text = phrases[i % phrases.length];
+                    texture = createTextTexture(text, false);
+                    scaleX = 4.8; 
+                    scaleY = 2.4;
+                } else {
+                    const emoji = emojis[Math.floor(Math.random() * emojis.length)];
+                    texture = createTextTexture(emoji, true);
+                    scaleX = 1.7; 
+                    scaleY = 1.7;
+                }
+
+                const material = new THREE.SpriteMaterial({
+                    map: texture,
+                    transparent: true,
+                    opacity: 0.88,
+                    blending: THREE.AdditiveBlending,
+                    depthWrite: false
+                });
+
+                const sprite = new THREE.Sprite(material);
+
+                const radius = 12.5 + Math.random() * 25; 
+                const u = Math.random(); const v = Math.random();
+                const theta = u * 2.0 * Math.PI; const phi = Math.acos(2.0 * v - 1.0);
+
+                sprite.position.set(
+                    radius * Math.sin(phi) * Math.cos(theta),
+                    radius * Math.sin(phi) * Math.sin(theta),
+                    radius * Math.cos(phi)
+                );
+
+                sprite.scale.set(scaleX, scaleY, 1);
+
+                sprite.userData = {
+                    basePosition: sprite.position.clone(),
+                    speed: 0.22 + Math.random() * 0.45,
+                    seed: Math.random() * 100,
+                    orbitSpeed: 0.004 + Math.random() * 0.012 
+                };
+
+                floatingObjects.push(sprite);
+                scene.add(sprite);
+            }
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+
+            const time = Date.now() * 0.001;
+
+            if (planet) planet.rotation.y = time * 0.03;
+
+            // 1. GIRO INTERNO DE LAS PARTICULAS (TURBO 360°)
+            if (ringParticles1) ringParticles1.rotation.y = time * 1.5;
+            if (ringParticles2) ringParticles2.rotation.y = -time * 1.8;
+
+            // 2. ¡EL GRAN CAMBIO! MOVIMIENTO FÍSICO DE LOS ANILLOS (Bamboleo + Respiración)
+            if (ringGroup1) {
+                // Modulamos la inclinación X y Z usando ondas matemáticas fluidas para simular que flotan
+                ringGroup1.rotation.x = (Math.PI / 2.4) + Math.sin(time * 1.4) * 0.18;
+                ringGroup1.rotation.z = Math.cos(time * 1.1) * 0.15;
+                // Efecto de contracción y expansión sutil para que se sientan elásticos
+                ringGroup1.scale.setScalar(1 + Math.sin(time * 2.2) * 0.05);
+            }
+
+            if (ringGroup2) {
+                // Contra-bamboleo inverso para que los cruces cambien de posición dinámicamente todo el tiempo
+                ringGroup2.rotation.x = (Math.PI / 2.15) + Math.cos(time * 1.2) * 0.16;
+                ringGroup2.rotation.z = Math.sin(time * 1.5) * 0.12;
+                ringGroup2.scale.setScalar(1 + Math.cos(time * 1.9) * 0.04);
+            }
+
+            // Capas Estelares de Fondo (Parallax)
+            if (starField1) {
+                starField1.rotation.y = time * 0.006;
+                starField1.material.size = 0.70 + Math.sin(time * 3) * 0.15;
+            }
+            if (starField2) {
+                starField2.rotation.y = time * 0.002;
+                starField2.material.size = 0.45 + Math.cos(time * 2) * 0.1;
+            }
+            if (starField3) {
+                starField3.rotation.y = time * 0.0008;
+            }
+
+            // Movimiento flotante de las frases gigantes
+            floatingObjects.forEach(obj => {
+                const data = obj.userData;
+                obj.position.y = data.basePosition.y + Math.sin(time * data.speed + data.seed) * 0.35;
+                obj.position.x = data.basePosition.x + Math.cos(time * (data.speed * 0.5) + data.seed) * 0.15;
+                data.basePosition.applyAxisAngle(new THREE.Vector3(0, 1, 0), data.orbitSpeed * 0.01);
+            });
+
+            controls.update();
+            renderer.render(scene, camera);
+        }
+
+        init();
+    </script>
+</body>
+</html>
